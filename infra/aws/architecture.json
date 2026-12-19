@@ -1424,9 +1424,23 @@
                 {
                   "Effect": "Allow",
                   "Action": "batch:TagResource",
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job/*"
-                  },
+                  "Resource": [
+                    {
+                      "Ref": "CpuQueue"
+                    },
+                    {
+                      "Ref": "GpuQueue"
+                    },
+                    {
+                      "Ref": "CpuDefinition"
+                    },
+                    {
+                      "Ref": "GpuDefinition"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job/*"
+                    }
+                  ],
                   "Condition": {
                     "ForAllValues:StringEquals": {
                       "aws:TagKeys": [
