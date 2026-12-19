@@ -150,3 +150,9 @@ The worker keeps the CUDA context and compiled CuPy kernels alive and serializes
 access to its GPU. Create it only in processes intended to use CUDA; constructing
 it eagerly initializes the GPU even if a later automatic-dispatch call is below
 the threshold.
+
+## Multi-cloud Batch execution
+
+The cloud decision engine and durable Batch controller support AWS, Azure and
+Google Cloud. See [decision policies](docs/CLOUD_DISPATCH.md) and [worker setup,
+provider adapters and local verification](docs/CLOUD_BATCH.md).
