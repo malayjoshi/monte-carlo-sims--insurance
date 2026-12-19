@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.24,<3"]
 dev = ["pytest>=7,<9"]
 gpu-cuda12 = ["cupy-cuda12x>=14,<15"]
 worker-gpu = ["cupy-cuda12x[ctk]>=14,<15"]
+local-batch-test = ["moto[batch]>=5.2,<6"]
 cloud = ["boto3>=1.34,<2", "azure-identity>=1.17,<2", "google-auth>=2.35,<3", "requests>=2,<3"]
 
 [tool.setuptools]

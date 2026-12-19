@@ -165,36 +165,63 @@ Google request shapes through simulated REST services that execute the actual
 CPU projection; it verifies equal cash-flow checksums. It creates no Azure or
 Google resources.
 
-Use an official local AWS Emulator with telemetry disabled and the AWS SDK
-installed for the optional AWS test. The test pins the endpoint to loopback and
-asserts the emulator's all-zero account before creating simulated resources.
-A full worker success test additionally requires a worker image reachable from
-the emulator's simulated Batch task network.
+### AWS private image pull and Docker-backed worker execution
+
+The official AWS Emulator test pins its endpoint to loopback and asserts the
+emulator's all-zero account before creating simulated resources. Start the latest
+local emulator with telemetry disabled. Install the local integration extras:
 
 ```bash
-MONTE_AWS_EMULATOR_PORT=9297 python -m pytest tests/test_aws_emulator.py -q
-# Optional, if the locally emulated ECR worker image is reachable:
-MONTE_AWS_EMULATOR_PORT=9297 \
-  MONTE_AWS_EMULATOR_IMAGE=000000000000.dkr.ecr.us-east-1.amazonaws.com/monte-worker-local:local-test \
-  python -m pytest tests/test_aws_emulator.py -q
+python -m pip install -e '.[cloud,dev,local-batch-test]'
+docker build -f infra/cloud/Dockerfile -t monte-worker:cpu .
+docker image save monte-worker:cpu -o /tmp/monte-worker.tar
+
+image_uri=$(python infra/cloud/seed_emulator_ecr.py --port 9297 \
+  --archive /tmp/monte-worker.tar)
+MONTE_AWS_EMULATOR_PORT=9297 MONTE_AWS_EMULATOR_IMAGE="$image_uri" \
+  MONTE_MOTO_BATCH_IMAGE=monte-worker:cpu MONTE_LOCAL_HTTP_TEST=1 \
+  python -m pytest -q
 ```
 
-The emulator's registry and its Batch execution network are separate from the
-real services. In the tested emulator release 1.0.1325, local registry blob uploads
-worked but manifest PUT returned HTTP 405; the SDK PutImage operation accepted a
-normalized single-image manifest. A container pull in the simulated job could
-still time out. The standalone Docker worker and provider-control-plane tests
-are separate evidence from successful worker execution in that emulator. Real
-GPU performance, identity policies and real provider deployments require later
-approved smoke tests.
+The seeding script loads a single modern Docker-save OCI archive into emulated
+ECR through `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload` and
+`PutImage`. It validates the archive's SHA-256 blob digests and always uses the
+verified loopback emulator account. This avoids the registry HTTP manifest PUT
+that returned 405 in release 1.0.1325.
 
-Verified on December 19, 2026, against the Stage 5 release base:
+The official emulator integration exercises two paths. The control-plane test
+submits and cancels a job and verifies its durable correlation. The image-pull
+test creates a private subnet with ECR API and Docker interface endpoints and an
+S3 gateway endpoint, with VPC DNS support and hostnames enabled. It uses the
+local image URI, verifies the ECS task's resolved image digest matches ECR, and
+checks that a Python startup probe completed and logged the job and attempt IDs.
+No internet route or public IP is needed for this private registry path.
 
-- 205 tests passed with both optional local integration tests enabled.
-- The AWS Emulator control-plane test covered simulated infrastructure creation,
-  capacity collection, submission, correlated lookup, tracker restart and cancellation.
-- The Azure and Google loopback HTTPS tests executed a real CPU projection and
-  obtained identical cash-flow checksums.
-- The CPU worker image built and ran successfully with container networking disabled.
-- Full AWS Emulator worker execution was attempted but its simulated container
-  image pull failed. No successful cloud worker run is claimed from that attempt.
+The official emulator embeds a restricted Python interpreter rather than
+executing an arbitrary native Docker image. Running the real worker after the
+image pull succeeded reached Python but failed to import the installed Monte
+Carlo module. The emulator's [ECS container runtime source](https://github.com/aws/aws-emulator/blob/2384fcc4c9e5bd89ef8a103d0b5a4301de8009be/services/service-com-amazonaws-ecs-amazonec2containerservicev20141113/src/state/container_runtime.rs)
+explains this boundary. Therefore the real worker lifecycle is separately tested
+using [Moto's Docker-backed Batch execution](https://docs.getmoto.org/en/latest/docs/services/batch.html).
+Moto uses a locally built image, starts an actual network-disabled Docker job,
+and exposes its output through Batch and CloudWatch Logs. The integration
+verifies the zero exit code, correlated durable job state, identical four PV
+component checksums and numerical parity against the direct CPU projection.
+The test is opt-in via `MONTE_MOTO_BATCH_IMAGE`; it refuses to pull an absent image.
+
+Both emulators run locally. No AWS, Azure or Google Cloud resources are created.
+Actual GPU execution, production identity policies and real provider deployments
+require later approved hardware and cloud smoke tests.
+
+Verified locally on December 19, 2026, against the Stage 5 release base:
+
+- 207 tests passed with every local integration enabled.
+- AWS Emulator 1.0.1325 completed the private ECR image-pull and Python probe,
+  matching the resolved ECS image digest to ECR and logging the correlation IDs.
+  The separate submission/cancellation test also passed.
+- Moto 5.2.7 executed the actual CPU worker image in Docker with networking
+  disabled; Batch reported success and zero exit status, and the four PV means
+  and checksums matched the direct projection.
+- Azure and Google loopback HTTPS simulations executed actual CPU projections
+  with matching checksums. The GPU image built and imported CuPy locally,
+  but no NVIDIA device was available to exercise GPU calculations.
