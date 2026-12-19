@@ -111,6 +111,39 @@ def test_aws_capacity_submission_lookup_and_cancel():
         adapter.submit_attempt(request(), pool.profile.destination, "mc-reject")
 
 
+@pytest.mark.parametrize("code", ["AccessDenied", "AccessDeniedException"])
+def test_aws_definitive_access_denial_is_not_an_unresolved_submission(monkeypatch, code):
+    client = FakeAws()
+    pool = AwsPool(profile("aws"), "queue", "worker:1", 2)
+    adapter = AwsBatchAdapter({"region": client}, [pool])
+
+    class AccessDenied(Exception):
+        response = {"Error": {"Code": code}}
+
+    def denied(**kwargs):
+        raise AccessDenied("authorization failed")
+
+    monkeypatch.setattr(client, "submit_job", denied)
+    with pytest.raises(SubmissionRejectedError, match="authorization"):
+        adapter.submit_attempt(request(), pool.profile.destination, "mc-denied")
+
+
+def test_aws_server_failure_remains_unresolved(monkeypatch):
+    client = FakeAws()
+    pool = AwsPool(profile("aws"), "queue", "worker:1", 2)
+    adapter = AwsBatchAdapter({"region": client}, [pool])
+
+    class ServerError(Exception):
+        response = {"Error": {"Code": "ServerException"}}
+
+    def failed(**kwargs):
+        raise ServerError("provider outcome unknown")
+
+    monkeypatch.setattr(client, "submit_job", failed)
+    with pytest.raises(ServerError):
+        adapter.submit_attempt(request(), pool.profile.destination, "mc-unknown")
+
+
 def test_aws_ambiguous_lookup_never_returns_duplicate():
     client = FakeAws()
     pool = AwsPool(profile("aws"), "queue", "worker:1", 2)

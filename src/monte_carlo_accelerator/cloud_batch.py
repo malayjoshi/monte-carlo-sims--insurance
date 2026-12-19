@@ -274,6 +274,11 @@ class AwsBatchAdapter(BatchAdapter):
                                      ]}, retryStrategy={"attempts": 1}, tags={"monte-attempt": attempt_id}, **priority)["jobId"]
         except client.exceptions.ClientException as error:
             raise SubmissionRejectedError("AWS Batch rejected submission") from error
+        except Exception as error:
+            code = getattr(error, "response", {}).get("Error", {}).get("Code")
+            if code in {"AccessDenied", "AccessDeniedException"}:
+                raise SubmissionRejectedError("AWS Batch denied submission authorization") from error
+            raise
 
     def lookup(self, destination, attempt_id):
         pool = self.pools[destination]
