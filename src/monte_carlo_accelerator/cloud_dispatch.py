@@ -6,6 +6,7 @@ cloud APIs nor provisions infrastructure on import or when planning a job.
 
 from dataclasses import dataclass
 from math import isfinite
+import re
 from time import monotonic
 from typing import Iterable, Literal, Protocol
 
@@ -46,6 +47,24 @@ class Workload:
 
 
 @dataclass(frozen=True)
+class PortfolioInput:
+    key: str
+    version_id: str
+    sha256: str
+    byte_length: int
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"inputs/[0-9a-f]{64}/[0-9a-f]{32}\.csv", self.key):
+            raise ValueError("invalid portfolio object key")
+        if not self.version_id or self.version_id == "null":
+            raise ValueError("an immutable portfolio object version is required")
+        if not re.fullmatch(r"[0-9a-f]{64}", self.sha256):
+            raise ValueError("invalid portfolio SHA-256")
+        if type(self.byte_length) is not int or self.byte_length <= 0:
+            raise ValueError("invalid portfolio byte length")
+
+
+@dataclass(frozen=True)
 class JobRequest:
     job_id: str
     workload: Workload
@@ -56,6 +75,7 @@ class JobRequest:
     allowed_locations: frozenset[tuple[Provider, str]] | None = None
     portfolio_seed: int = 17
     assumptions: ActuarialAssumptions | None = None
+    portfolio_input: PortfolioInput | None = None
 
     def __post_init__(self) -> None:
         if type(self.portfolio_seed) is not int or self.portfolio_seed < 0:
@@ -170,6 +190,8 @@ def _evaluate(job: JobRequest, offer: WorkerOffer, excluded: frozenset[Destinati
     _nonnegative("estimated cost", cost)
 
     reasons = []
+    if job.portfolio_input is not None and offer.provider != "aws":
+        reasons.append("external portfolio requires AWS worker")
     if offer.destination in excluded:
         reasons.append("destination excluded")
     if job.allowed_locations is not None and (offer.provider, offer.region) not in job.allowed_locations:

@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
@@ -12,11 +13,14 @@ import numpy as np
 from .actuarial_engine import project_term_life
 from .actuarial_gpu_engine import project_term_life_gpu
 from .actuarial_multicore import project_term_life_multicore
+from .cloud_artifacts import S3Artifacts
+from .cloud_dispatch import PortfolioInput
 from .models import ActuarialAssumptions
+from .portfolio_io import load_term_life_portfolio
 from .policy_generator import generate_term_life_portfolio
 
 
-def run(environment: dict[str, str]) -> dict:
+def run(environment: dict[str, str], artifacts: S3Artifacts | None = None) -> dict:
     backend = environment["MONTE_BACKEND"]
     if backend not in ("cpu", "gpu"):
         raise ValueError("worker requires an explicit CPU or GPU backend")
@@ -29,7 +33,19 @@ def run(environment: dict[str, str]) -> dict:
     if assumptions.projection_years != int(environment["MONTE_YEARS"]):
         raise ValueError("workload and assumptions disagree on projection years")
     start = perf_counter()
-    portfolio = generate_term_life_portfolio(int(environment["MONTE_POLICIES"]), int(environment["MONTE_PORTFOLIO_SEED"]))
+    source = None
+    if source_json := environment.get("MONTE_PORTFOLIO_INPUT"):
+        if artifacts is None:
+            raise ValueError("external portfolio requires artifact storage")
+        source = PortfolioInput(**json.loads(source_json))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "portfolio.csv"
+            path.write_bytes(artifacts.read_input(source))
+            portfolio = load_term_life_portfolio(path)
+        if len(portfolio) != int(environment["MONTE_POLICIES"]) or not np.isfinite(portfolio.sum_assured).all() or not np.isfinite(portfolio.annual_premium).all():
+            raise ValueError("portfolio rows or monetary values do not match request")
+    else:
+        portfolio = generate_term_life_portfolio(int(environment["MONTE_POLICIES"]), int(environment["MONTE_PORTFOLIO_SEED"]))
     setup_seconds = perf_counter() - start
     start = perf_counter()
     scenarios = int(environment["MONTE_SCENARIOS"])
@@ -48,7 +64,7 @@ def run(environment: dict[str, str]) -> dict:
     return {
         "job_id": environment["MONTE_JOB_ID"], "attempt_id": environment["MONTE_ATTEMPT_ID"],
         "backend": backend, "mode": mode, "cpu_workers": workers, "adaptive_gpu": adaptive, "policies": len(portfolio), "scenarios": int(environment["MONTE_SCENARIOS"]),
-        "portfolio_seed": int(environment["MONTE_PORTFOLIO_SEED"]), "assumptions": asdict(assumptions),
+        "portfolio_seed": int(environment["MONTE_PORTFOLIO_SEED"]), "portfolio_input": asdict(source) if source else None, "assumptions": asdict(assumptions),
         "setup_seconds": setup_seconds, "projection_seconds": projection_seconds,
         "means": {name: float(np.mean(values)) for name, values in components.items()},
         "checksums": {name: sha256(values.astype("<f8", copy=False).tobytes()).hexdigest() for name, values in components.items()},
@@ -56,7 +72,13 @@ def run(environment: dict[str, str]) -> dict:
 
 
 def main() -> int:
-    result = run(dict(os.environ))
+    artifacts = None
+    if bucket := os.environ.get("MONTE_ARTIFACT_BUCKET"):
+        import boto3
+        artifacts = S3Artifacts(boto3.client("s3"), bucket)
+    result = run(dict(os.environ), artifacts)
+    if artifacts is not None:
+        artifacts.publish(result)
     payload = json.dumps(result, allow_nan=False, sort_keys=True)
     if path := os.environ.get("MONTE_RESULT_PATH"):
         destination = Path(path)

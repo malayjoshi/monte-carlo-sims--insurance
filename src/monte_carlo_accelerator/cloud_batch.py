@@ -126,7 +126,7 @@ class GooglePool:
 def worker_environment(job: JobRequest, backend: str, attempt_id: str, *, mode=None, workers=1) -> dict[str, str]:
     """Provide the same reproducible synthetic projection contract to every worker."""
     default_mode = "fixed_gpu" if backend == "gpu" else "multicore_cpu" if workers > 1 else "single_cpu"
-    return {
+    environment = {
         "MONTE_JOB_ID": job.job_id, "MONTE_ATTEMPT_ID": attempt_id,
         "MONTE_BACKEND": backend, "MONTE_MODE": mode or default_mode,
         "MONTE_CPU_WORKERS": str(workers), "MONTE_POLICIES": str(job.workload.policies),
@@ -134,6 +134,9 @@ def worker_environment(job: JobRequest, backend: str, attempt_id: str, *, mode=N
         "MONTE_PORTFOLIO_SEED": str(job.portfolio_seed),
         "MONTE_ASSUMPTIONS": json.dumps(asdict(job.assumptions or ActuarialAssumptions(projection_years=job.workload.years)), allow_nan=False),
     }
+    if job.portfolio_input is not None:
+        environment["MONTE_PORTFOLIO_INPUT"] = json.dumps(asdict(job.portfolio_input))
+    return environment
 
 
 class BatchAdapter:
