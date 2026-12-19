@@ -1,0 +1,6 @@
+FROM public.ecr.aws/lambda/python:3.13
+COPY pyproject.toml /build/
+COPY src/ /build/src/
+RUN pip install --no-cache-dir --target "${LAMBDA_TASK_ROOT}" '/build[hosted-aws]'
+COPY infra/aws/rds-global-bundle.pem /opt/rds-global-bundle.pem
+CMD ["monte_carlo_accelerator.aws_service.lambda_handler"]
